@@ -152,7 +152,8 @@ def export_projects(models, output, studio, args):
                 command + [
                     "--outputdir", str(work),
                     "--load-assemble-list", str(assembly),
-                    "--export-3mf", str(project),
+                    # Studio prepends --outputdir even to absolute export paths.
+                    "--export-3mf", project.name,
                 ],
                 cwd=work,
                 check=True,
