@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-ROOT_MM="${ROOT_MM-1.3}"
+#ROOT_MM="${ROOT_MM-1.3}"
 DETAIL_MM="${DETAIL_MM-0.6}"
 EDGE_MM="${EDGE_MM-0.0001}"
 
@@ -70,6 +70,9 @@ exec "$blender_bin" -b --python-exit-code 1 --python "$stamp_script" -- \
     --base-color '#00ff00' \
     --blade-color '#000000' \
     --stl "$output_file" \
-    --root-mm $ROOT_MM \
     --detail-mm $DETAIL_MM \
     --edge-mm $EDGE_MM
+
+
+
+    #--root-mm $ROOT_MM \
