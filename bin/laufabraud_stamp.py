@@ -7,6 +7,7 @@ Run with Blender's Python:
 In Blender's Scripting workspace, set IMAGE_PATH and GUI_OPTIONS below,
 then open this file and click Run Script. Use flat, solid colors in the
 drawing. Each blade should be one separate, open mark without branches.
+Blade root widths follow the drawing unless --root-mm is supplied.
 SVGs from chevron_letters.py use their vector centerlines directly.
 Other SVG input uses Inkscape. Raster image input also works.
 """
@@ -47,7 +48,7 @@ def parse_options(arguments):
     parser.add_argument("--size-mm", type=float, default=100, help="longer side of the backing")
     parser.add_argument("--base-mm", type=float, default=3, help="backing thickness")
     parser.add_argument("--height-mm", type=float, default=4.5, help="blade height above backing")
-    parser.add_argument("--root-mm", type=float, default=1.8, help="blade width at the backing")
+    parser.add_argument("--root-mm", type=float, help="override the measured width at the backing")
     parser.add_argument("--edge-mm", type=float, default=0.45, help="width of the flat cutting edge")
     parser.add_argument("--detail-mm", type=float, default=0.23, help="outline and centerline simplification tolerance")
     parser.add_argument("--min-stroke-mm", type=float, default=1.5, help="ignore shorter marks")
@@ -56,12 +57,15 @@ def parse_options(arguments):
     options = parser.parse_args(arguments)
     if options.svg_resolution < 1:
         parser.error("--svg-resolution must be positive")
-    for name in ("tolerance", "size_mm", "base_mm", "height_mm", "root_mm",
+    for name in ("tolerance", "size_mm", "base_mm", "height_mm",
                  "edge_mm", "detail_mm", "min_stroke_mm"):
         if not isfinite(getattr(options, name)) or getattr(options, name) <= 0:
             parser.error(f"--{name.replace('_', '-')} must be positive and finite")
-    if options.edge_mm >= options.root_mm:
-        parser.error("--edge-mm must be smaller than --root-mm")
+    if options.root_mm is not None:
+        if not isfinite(options.root_mm) or options.root_mm <= 0:
+            parser.error("--root-mm must be positive and finite")
+        if options.edge_mm >= options.root_mm:
+            parser.error("--edge-mm must be smaller than --root-mm")
     for name in ("base_color", "blade_color"):
         value = getattr(options, name).removeprefix("#")
         try:
@@ -157,6 +161,16 @@ def read_masks(options):
     limit = options.tolerance ** 2
     base = visible & (base_distance <= limit) & (base_distance <= blade_distance)
     blades = visible & (blade_distance <= limit) & (blade_distance < base_distance)
+    if options.root_mm is None and source.suffix.lower() in SVG_SUFFIXES:
+        # Accept antialiasing blends between backing and blade, even if the
+        # midpoint is outside both color tolerances. Assign by majority color.
+        delta = options.blade_color - options.base_color
+        offset = rgb - options.base_color
+        blend = (offset @ delta) / (delta @ delta)
+        residual = offset - blend[:, :, None] * delta
+        transition = visible & (blend > 0) & (blend < 1) & (np.sum(residual ** 2, axis=2) <= limit)
+        base |= transition & (blend <= 0.5)
+        blades |= transition & (blend > 0.5)
     if not base.any() or not blades.any():
         raise ValueError("Both colors must match pixels. Check the hex values, alpha and --tolerance.")
     return base | blades, blades
@@ -210,10 +224,14 @@ def generated_svg_geometry(options):
             backing = np.array([[-x, -y], [x, -y], [x, y], [-x, y]])
         else:
             return None
+        stroke_width = float(blades.get("stroke-width", "1")) if options.root_mm is None else None
     except (ET.ParseError, OSError, ValueError, ZeroDivisionError):
         return None
 
     if not isfinite(scale) or scale <= 0 or not np.isfinite(backing).all():
+        return None
+    width = options.root_mm if stroke_width is None else stroke_width * scale
+    if not isfinite(width) or width <= 0:
         return None
     # SVG has Y down, while the stamp's top view has Y up.
     centerlines = [(np.asarray(path) - origin) * (scale, -scale) for path in paths]
@@ -221,7 +239,7 @@ def generated_svg_geometry(options):
            for path in centerlines):
         return None
     return [backing], [
-        path for path in centerlines
+        (path, width) for path in centerlines
         if np.linalg.norm(np.diff(path, axis=0), axis=1).sum() >= options.min_stroke_mm
     ]
 
@@ -360,12 +378,47 @@ def shortest_paths(graph, start):
     return distances, parents
 
 
+def measure_stroke(mask, points):
+    """Estimate one representative width from cross-sections along a stroke."""
+    distances = np.r_[0, np.linalg.norm(np.diff(points, axis=0), axis=1).cumsum()]
+    length = distances[-1]
+    stations = np.linspace(length * 0.15, length * 0.85, 25)
+    window = min(8, length * 0.12)
+
+    def interpolate(at):
+        return np.column_stack([np.interp(at, distances, axis) for axis in points.T])
+
+    # Use real skeleton pixels as starting points and a longer chord to
+    # estimate direction through pixel stair steps.
+    centers = points[np.searchsorted(distances, stations)] + 0.5
+    tangent = interpolate(stations + window) - interpolate(stations - window)
+    normals = tangent[:, [1, 0]] * (-1, 1)
+    lengths = np.linalg.norm(normals, axis=1)
+    valid = lengths > 0
+    centers, normals = centers[valid], normals[valid] / lengths[valid, None]
+    if not len(centers):
+        raise ValueError("Could not measure a blade width. Set --root-mm to override it.")
+
+    height, width = mask.shape
+
+    def reach(direction):
+        indices = np.arange(len(centers))
+        distances_to_edge = np.empty(len(centers))
+        distance = 0.0
+        while len(indices):
+            distance += 0.5
+            positions = np.floor(centers[indices] + distance * direction[indices]).astype(int)
+            x, y = positions.T
+            inside = (x >= 0) & (x < width) & (y >= 0) & (y < height)
+            inside[inside] = mask[y[inside], x[inside]]
+            distances_to_edge[indices[~inside]] = distance - 0.25
+            indices = indices[inside]
+        return distances_to_edge
+
+    return float(np.median(reach(normals) + reach(-normals)))
+
+
 def trace_strokes(mask, scale, origin, options):
-    tolerance = options.detail_mm
-    if options.image.suffix.lower() in SVG_SUFFIXES:
-        # Rasterizing the SVG can round a sharp turn into several tiny segments
-        # whose wide root offsets would cross. Simplify at the scale of the root.
-        tolerance = max(tolerance, options.root_mm / 4)
     graph = stroke_graph(thin(mask))
     remaining = set(graph)
     while remaining:
@@ -391,8 +444,16 @@ def trace_strokes(mask, scale, origin, options):
         path = [endpoint]
         while path[-1] in parents:
             path.append(parents[path[-1]])
-        points = (np.asarray(path, dtype=float) + 0.5 - origin) * scale
-        yield simplify(points, tolerance)
+        pixels = np.asarray(path, dtype=float)
+        width = options.root_mm
+        if width is None:
+            width = measure_stroke(mask, pixels) * scale
+        tolerance = options.detail_mm
+        if options.image.suffix.lower() in SVG_SUFFIXES:
+            # Smooth tiny raster kinks at the scale of the blade root.
+            tolerance = max(tolerance, width / 4)
+        points = (pixels + 0.5 - origin) * scale
+        yield simplify(points, tolerance), width
 
 
 def stroke_polygon(path, width):
@@ -408,8 +469,8 @@ def stroke_polygon(path, width):
     return np.vstack((right, left[::-1]))
 
 
-def mesh_geometry(backing, paths, options):
-    roots = [stroke_polygon(path, options.root_mm) for path in paths]
+def mesh_geometry(backing, blades, options):
+    roots = [stroke_polygon(path, width) for path, width in blades]
     polygons = backing + roots
     points, outlines = [], []
     for polygon in polygons:
@@ -427,12 +488,12 @@ def mesh_geometry(backing, paths, options):
     seen_blades = set()
     for triangle, labels in zip(triangles, source_faces):
         inside = sum(winding[index] for index in labels if index < len(backing)) > 0
-        blades = [index for index in labels if index >= len(backing)]
-        if len(blades) > 1 or (blades and not inside):
+        blade_labels = [index for index in labels if index >= len(backing)]
+        if len(blade_labels) > 1 or (blade_labels and not inside):
             raise ValueError("A blade root overlaps another blade or extends beyond the backing. Reduce --root-mm.")
         if inside:
-            on_backing.append((triangle, bool(blades)))
-            seen_blades.update(blades)
+            on_backing.append((triangle, bool(blade_labels)))
+            seen_blades.update(blade_labels)
     if len(seen_blades) != len(roots):
         raise ValueError("A blade footprint collapsed. Reduce --root-mm or smooth the stroke.")
 
@@ -451,7 +512,7 @@ def mesh_geometry(backing, paths, options):
                 boundary.add((start, end))
     faces.extend((a, b, n + b, n + a) for a, b in sorted(boundary))
     output_index = {source[0]: index for index, source in enumerate(source_vertices)}
-    for path, outline in zip(paths, outlines[len(backing):]):
+    for (path, _), outline in zip(blades, outlines[len(backing):]):
         lower = [n + output_index[index] for index in outline]
         tip = stroke_polygon(path, options.edge_mm)
         upper = list(range(len(vertices), len(vertices) + len(tip)))
@@ -527,12 +588,19 @@ def main():
         origin = (bounds_min + bounds_max) / 2
         scale = options.size_mm / max(bounds_max - bounds_min)
         backing = trace_backing(backing_mask, scale, origin, options.detail_mm)
-        paths = list(trace_strokes(blade_mask, scale, origin, options))
+        blades = list(trace_strokes(blade_mask, scale, origin, options))
     else:
-        backing, paths = vector_geometry
-    if not paths:
+        backing, blades = vector_geometry
+    if not blades:
         raise ValueError("No usable strokes found. Check --blade-color, --tolerance and --min-stroke-mm.")
-    vertices, faces = mesh_geometry(backing, paths, options)
+    widths = [width for _, width in blades]
+    narrowest, widest = min(widths), max(widths)
+    if narrowest <= options.edge_mm:
+        raise ValueError(
+            f"The narrowest blade root is {narrowest:.3g} mm. "
+            f"Set --edge-mm below that width or use --root-mm to override the measurement."
+        )
+    vertices, faces = mesh_geometry(backing, blades, options)
     mesh = bpy.data.meshes.new("Laufabrauð stamp")
     try:
         mesh.from_pydata(vertices, [], faces)
@@ -560,7 +628,10 @@ def main():
         write_stl(mesh, options.stl)
     if options.blend:
         bpy.ops.wm.save_as_mainfile(filepath=str(options.blend.expanduser().resolve()))
-    print(f"Generated a watertight stamp with {len(paths)} blades and a {options.edge_mm:g} mm edge.")
+    if options.root_mm is None:
+        width_label = f"{narrowest:.3g}" if narrowest == widest else f"{narrowest:.3g}–{widest:.3g}"
+        print(f"Root widths from drawing: {width_label} mm.")
+    print(f"Generated a watertight stamp with {len(blades)} blades and a {options.edge_mm:g} mm edge.")
 
 
 if __name__ == "__main__":
