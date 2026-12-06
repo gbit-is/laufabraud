@@ -1,4 +1,7 @@
 ![Laufabrauð logo](./misc/logo.svg)
+
+# ATH - Þetta var "væbkóðað" í flýti, stafirnir eru allir AI og svg to stl converterinn líka, en munstrin eru handgerð og hægt er að nota þessar skriftur til þess að búa til fleiri munstur
+
 # Laufabrauð stamp generator
 
 Turn an SVG drawing into a 3D-printable laufabrauð stamp with tapered cutting edges. Requires Blender and Inkscape.
