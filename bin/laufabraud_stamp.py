@@ -34,6 +34,7 @@ import numpy as np
 IMAGE_PATH = ""
 GUI_OPTIONS = []  # For example: ["--size-mm", "120", "--stl", "/tmp/stamp.stl"]
 SVG_SUFFIXES = {".svg", ".svgz"}
+DEFAULT_SIZE_MM = 100.0
 
 
 def parse_options(arguments):
@@ -45,7 +46,8 @@ def parse_options(arguments):
     parser.add_argument("--base-color", default="#40825c", metavar="HEX")
     parser.add_argument("--blade-color", default="#000000", metavar="HEX")
     parser.add_argument("--tolerance", type=float, default=75, help="RGB color distance on a 0–255 channel scale")
-    parser.add_argument("--size-mm", type=float, default=100, help="longer side of the backing")
+    parser.add_argument("--size-mm", type=float,
+                        help="override the backing size (generated SVG size, otherwise 100 mm)")
     parser.add_argument("--base-mm", type=float, default=3, help="backing thickness")
     parser.add_argument("--height-mm", type=float, default=4.5, help="blade height above backing")
     parser.add_argument("--root-mm", type=float, help="override the measured width at the backing")
@@ -57,10 +59,12 @@ def parse_options(arguments):
     options = parser.parse_args(arguments)
     if options.svg_resolution < 1:
         parser.error("--svg-resolution must be positive")
-    for name in ("tolerance", "size_mm", "base_mm", "height_mm",
+    for name in ("tolerance", "base_mm", "height_mm",
                  "edge_mm", "detail_mm", "min_stroke_mm"):
         if not isfinite(getattr(options, name)) or getattr(options, name) <= 0:
             parser.error(f"--{name.replace('_', '-')} must be positive and finite")
+    if options.size_mm is not None and (not isfinite(options.size_mm) or options.size_mm <= 0):
+        parser.error("--size-mm must be positive and finite")
     if options.root_mm is not None:
         if not isfinite(options.root_mm) or options.root_mm <= 0:
             parser.error("--root-mm must be positive and finite")
@@ -176,6 +180,20 @@ def read_masks(options):
     return base | blades, blades
 
 
+def generated_svg_size(root, override):
+    if override is not None:
+        return override
+    lengths = [root.get(key, "").strip() for key in ("width", "height")]
+    if all(value.endswith("mm") for value in lengths):
+        try:
+            dimensions = [float(value[:-2]) for value in lengths]
+        except ValueError:
+            return DEFAULT_SIZE_MM
+        if all(isfinite(value) and value > 0 for value in dimensions):
+            return max(dimensions)
+    return DEFAULT_SIZE_MM
+
+
 def generated_svg_geometry(options):
     """Read the simple circle/rectangle and open paths emitted by chevron_letters.py."""
     source = options.image.expanduser()
@@ -210,16 +228,17 @@ def generated_svg_geometry(options):
                         return None
                     paths.append([[float(tokens[i + 1]), float(tokens[i + 2])] for i in (0, 3, 6)])
 
+        size_mm = generated_svg_size(root, options.size_mm)
         if plate.tag == svg + "circle" and set(plate.attrib) == {"cx", "cy", "r", "fill"}:
             cx, cy, radius = (float(plate.get(key)) for key in ("cx", "cy", "r"))
             origin = (cx, cy)
-            scale = options.size_mm / (2 * radius)
+            scale = size_mm / (2 * radius)
             angle = np.linspace(0, 2 * np.pi, 180, endpoint=False)
-            backing = np.column_stack((np.cos(angle), np.sin(angle))) * options.size_mm / 2
+            backing = np.column_stack((np.cos(angle), np.sin(angle))) * size_mm / 2
         elif plate.tag == svg + "rect" and set(plate.attrib) == {"width", "height", "fill"}:
             width, height = (float(plate.get(key)) for key in ("width", "height"))
             origin = (width / 2, height / 2)
-            scale = options.size_mm / max(width, height)
+            scale = size_mm / max(width, height)
             x, y = np.array(origin) * scale
             backing = np.array([[-x, -y], [x, -y], [x, y], [-x, y]])
         else:
@@ -238,10 +257,11 @@ def generated_svg_geometry(options):
     if any(not np.isfinite(path).all() or (np.diff(path, axis=0) == 0).all(axis=1).any()
            for path in centerlines):
         return None
-    return [backing], [
+    blades = [
         (path, width) for path in centerlines
         if np.linalg.norm(np.diff(path, axis=0), axis=1).sum() >= options.min_stroke_mm
     ]
+    return [backing], blades, size_mm
 
 
 def simplify(points, tolerance):
@@ -581,16 +601,17 @@ def main():
 
     vector_geometry = generated_svg_geometry(options)
     if vector_geometry is None:
+        size_mm = options.size_mm if options.size_mm is not None else DEFAULT_SIZE_MM
         backing_mask, blade_mask = read_masks(options)
         ys, xs = np.nonzero(backing_mask)
         bounds_min = np.array([xs.min(), ys.min()])
         bounds_max = np.array([xs.max() + 1, ys.max() + 1])
         origin = (bounds_min + bounds_max) / 2
-        scale = options.size_mm / max(bounds_max - bounds_min)
+        scale = size_mm / max(bounds_max - bounds_min)
         backing = trace_backing(backing_mask, scale, origin, options.detail_mm)
         blades = list(trace_strokes(blade_mask, scale, origin, options))
     else:
-        backing, blades = vector_geometry
+        backing, blades, size_mm = vector_geometry
     if not blades:
         raise ValueError("No usable strokes found. Check --blade-color, --tolerance and --min-stroke-mm.")
     widths = [width for _, width in blades]
@@ -623,7 +644,7 @@ def main():
             if area.type == "VIEW_3D":
                 view = area.spaces.active.region_3d
                 view.view_location = (0, 0, options.base_mm / 2)
-                view.view_distance = max(options.size_mm * 1.65, options.base_mm + options.height_mm)
+                view.view_distance = max(size_mm * 1.65, options.base_mm + options.height_mm)
     if options.stl:
         write_stl(mesh, options.stl)
     if options.blend:
