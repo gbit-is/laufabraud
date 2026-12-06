@@ -7,7 +7,8 @@ Run with Blender's Python:
 In Blender's Scripting workspace, set IMAGE_PATH and GUI_OPTIONS below,
 then open this file and click Run Script. Use flat, solid colors in the
 drawing. Each blade should be one separate, open mark without branches.
-SVG input uses Inkscape. Raster image input also works.
+SVGs from chevron_letters.py use their vector centerlines directly.
+Other SVG input uses Inkscape. Raster image input also works.
 """
 
 import argparse
@@ -20,6 +21,7 @@ import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
 
 import bmesh
 import bpy
@@ -158,6 +160,70 @@ def read_masks(options):
     if not base.any() or not blades.any():
         raise ValueError("Both colors must match pixels. Check the hex values, alpha and --tolerance.")
     return base | blades, blades
+
+
+def generated_svg_geometry(options):
+    """Read the simple circle/rectangle and open paths emitted by chevron_letters.py."""
+    source = options.image.expanduser()
+    if source.suffix.lower() != ".svg" or not source.is_file():
+        return None
+    svg = "{http://www.w3.org/2000/svg}"
+    try:
+        root = ET.parse(source).getroot()
+        if root.get("data-laufabraud") != "chevron-centerlines-v1":
+            return None
+        if any("transform" in node.attrib or "style" in node.attrib for node in root.iter()):
+            return None
+        plate, blades = [node for node in root if node.tag != svg + "title"]
+        base_hex = "#" + bytes(options.base_color.astype(np.uint8)).hex()
+        blade_hex = "#" + bytes(options.blade_color.astype(np.uint8)).hex()
+        if plate.get("fill") != base_hex or blades.get("stroke") != blade_hex:
+            return None
+        if blades.tag != svg + "g" or blades.get("fill") != "none":
+            return None
+        paths = []
+        for glyph in blades:
+            if glyph.tag != svg + "g" or set(glyph.attrib) != {"data-letter"}:
+                return None
+            for movement in glyph:
+                if movement.tag != svg + "g" or set(movement.attrib) != {"data-movement"}:
+                    return None
+                for path in movement:
+                    if path.tag != svg + "path" or set(path.attrib) != {"d"}:
+                        return None
+                    tokens = path.get("d").replace("M", " M ").replace("L", " L ").split()
+                    if len(tokens) != 9 or tokens[::3] != ["M", "L", "L"]:
+                        return None
+                    paths.append([[float(tokens[i + 1]), float(tokens[i + 2])] for i in (0, 3, 6)])
+
+        if plate.tag == svg + "circle" and set(plate.attrib) == {"cx", "cy", "r", "fill"}:
+            cx, cy, radius = (float(plate.get(key)) for key in ("cx", "cy", "r"))
+            origin = (cx, cy)
+            scale = options.size_mm / (2 * radius)
+            angle = np.linspace(0, 2 * np.pi, 180, endpoint=False)
+            backing = np.column_stack((np.cos(angle), np.sin(angle))) * options.size_mm / 2
+        elif plate.tag == svg + "rect" and set(plate.attrib) == {"width", "height", "fill"}:
+            width, height = (float(plate.get(key)) for key in ("width", "height"))
+            origin = (width / 2, height / 2)
+            scale = options.size_mm / max(width, height)
+            x, y = np.array(origin) * scale
+            backing = np.array([[-x, -y], [x, -y], [x, y], [-x, y]])
+        else:
+            return None
+    except (ET.ParseError, OSError, ValueError, ZeroDivisionError):
+        return None
+
+    if not isfinite(scale) or scale <= 0 or not np.isfinite(backing).all():
+        return None
+    # SVG has Y down, while the stamp's top view has Y up.
+    centerlines = [(np.asarray(path) - origin) * (scale, -scale) for path in paths]
+    if any(not np.isfinite(path).all() or (np.diff(path, axis=0) == 0).all(axis=1).any()
+           for path in centerlines):
+        return None
+    return [backing], [
+        path for path in centerlines
+        if np.linalg.norm(np.diff(path, axis=0), axis=1).sum() >= options.min_stroke_mm
+    ]
 
 
 def simplify(points, tolerance):
@@ -452,14 +518,18 @@ def main():
             raise SystemExit("In background mode, provide --stl, --blend, or both.")
         bpy.ops.wm.read_factory_settings(use_empty=True)
 
-    backing_mask, blade_mask = read_masks(options)
-    ys, xs = np.nonzero(backing_mask)
-    bounds_min = np.array([xs.min(), ys.min()])
-    bounds_max = np.array([xs.max() + 1, ys.max() + 1])
-    origin = (bounds_min + bounds_max) / 2
-    scale = options.size_mm / max(bounds_max - bounds_min)
-    backing = trace_backing(backing_mask, scale, origin, options.detail_mm)
-    paths = list(trace_strokes(blade_mask, scale, origin, options))
+    vector_geometry = generated_svg_geometry(options)
+    if vector_geometry is None:
+        backing_mask, blade_mask = read_masks(options)
+        ys, xs = np.nonzero(backing_mask)
+        bounds_min = np.array([xs.min(), ys.min()])
+        bounds_max = np.array([xs.max() + 1, ys.max() + 1])
+        origin = (bounds_min + bounds_max) / 2
+        scale = options.size_mm / max(bounds_max - bounds_min)
+        backing = trace_backing(backing_mask, scale, origin, options.detail_mm)
+        paths = list(trace_strokes(blade_mask, scale, origin, options))
+    else:
+        backing, paths = vector_geometry
     if not paths:
         raise ValueError("No usable strokes found. Check --blade-color, --tolerance and --min-stroke-mm.")
     vertices, faces = mesh_geometry(backing, paths, options)
