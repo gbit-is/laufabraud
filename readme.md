@@ -1,3 +1,4 @@
+![Laufabrauð logo](./misc/logo.svg)
 # Laufabrauð stamp generator
 
 Turn an SVG drawing into a 3D-printable laufabrauð stamp with tapered cutting edges. Requires Blender and Inkscape.
