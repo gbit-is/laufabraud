@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="98.732719mm"
+   height="98.732719mm"
+   viewBox="0 0 98.732719 98.732719"
+   version="1.1"
+   id="svg1"
+   inkscape:version="1.4.4 (dcaf3e7, 2026-05-05)"
+   sodipodi:docname="4pointstar.svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:document-units="mm"
+     inkscape:zoom="0.52765516"
+     inkscape:cx="81.492617"
+     inkscape:cy="470.95152"
+     inkscape:window-width="1587"
+     inkscape:window-height="934"
+     inkscape:window-x="0"
+     inkscape:window-y="33"
+     inkscape:window-maximized="0"
+     inkscape:current-layer="layer1" />
+  <defs
+     id="defs1" />
+  <g
+     inkscape:label="Layer 1"
+     inkscape:groupmode="layer"
+     id="layer1"
+     transform="translate(377.29582,74.083332)">
+    <circle
+       style="fill:#00ff00;fill-opacity:1;stroke:none;stroke-width:2;stroke-linecap:square;stroke-miterlimit:3.8;stroke-opacity:1;paint-order:markers fill stroke"
+       id="circle9"
+       cx="-142.5592"
+       cy="-296.35373"
+       r="49.36636"
+       transform="rotate(-60)" />
+    <g
+       id="g23"
+       transform="matrix(0.75138665,0,0,0.75138665,-231.79962,194.61517)">
+      <path
+         style="fill:none;fill-opacity:1;stroke:#000000;stroke-width:2;stroke-linecap:square;stroke-miterlimit:3.8;stroke-dasharray:none;stroke-opacity:1;paint-order:markers fill stroke"
+         d="m -145.97543,-267.18075 18.03884,31.01342 18.03883,-31.01342"
+         id="path9" />
+      <path
+         style="fill:none;fill-opacity:1;stroke:#000000;stroke-width:2;stroke-linecap:square;stroke-miterlimit:3.8;stroke-dasharray:none;stroke-opacity:1;paint-order:markers fill stroke"
+         d="m -138.31327,-267.18075 10.37668,17.84018 10.37667,-17.84018"
+         id="path22" />
+    </g>
+    <g
+       id="g28"
+       transform="matrix(-0.75138665,0,0,-0.75138665,-424.05932,-244.04911)">
+      <path
+         style="fill:none;fill-opacity:1;stroke:#000000;stroke-width:2;stroke-linecap:square;stroke-miterlimit:3.8;stroke-dasharray:none;stroke-opacity:1;paint-order:markers fill stroke"
+         d="m -145.97543,-267.18075 18.03884,31.01342 18.03883,-31.01342"
+         id="path27" />
+      <path
+         style="fill:none;fill-opacity:1;stroke:#000000;stroke-width:2;stroke-linecap:square;stroke-miterlimit:3.8;stroke-dasharray:none;stroke-opacity:1;paint-order:markers fill stroke"
+         d="m -138.31327,-267.18075 10.37668,17.84018 10.37667,-17.84018"
+         id="path28" />
+    </g>
+    <g
+       id="g32"
+       transform="matrix(0,0.75138665,-0.75138665,0,-547.26161,71.412876)">
+      <path
+         style="fill:none;fill-opacity:1;stroke:#000000;stroke-width:2;stroke-linecap:square;stroke-miterlimit:3.8;stroke-dasharray:none;stroke-opacity:1;paint-order:markers fill stroke"
+         d="m -145.97543,-267.18075 18.03884,31.01342 18.03883,-31.01342"
+         id="path31" />
+      <path
+         style="fill:none;fill-opacity:1;stroke:#000000;stroke-width:2;stroke-linecap:square;stroke-miterlimit:3.8;stroke-dasharray:none;stroke-opacity:1;paint-order:markers fill stroke"
+         d="m -138.31327,-267.18075 10.37668,17.84018 10.37667,-17.84018"
+         id="path32" />
+    </g>
+    <g
+       id="g36"
+       transform="matrix(0,-0.75138665,0.75138665,0,-108.59733,-120.84682)">
+      <path
+         style="fill:none;fill-opacity:1;stroke:#000000;stroke-width:2;stroke-linecap:square;stroke-miterlimit:3.8;stroke-dasharray:none;stroke-opacity:1;paint-order:markers fill stroke"
+         d="m -145.97543,-267.18075 18.03884,31.01342 18.03883,-31.01342"
+         id="path35" />
+      <path
+         style="fill:none;fill-opacity:1;stroke:#000000;stroke-width:2;stroke-linecap:square;stroke-miterlimit:3.8;stroke-dasharray:none;stroke-opacity:1;paint-order:markers fill stroke"
+         d="m -138.31327,-267.18075 10.37668,17.84018 10.37667,-17.84018"
+         id="path36" />
+    </g>
+  </g>
+</svg>
