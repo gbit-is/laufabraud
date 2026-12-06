@@ -15,6 +15,7 @@ import zipfile
 
 MAX_PLATES = 36
 MAC_STUDIO = Path("/Applications/BambuStudio.app/Contents/MacOS/BambuStudio")
+STARTER_MACHINE = "Bambu Lab P1S 0.4 nozzle"
 
 
 def find_studio(explicit_path):
@@ -29,14 +30,59 @@ def find_studio(explicit_path):
     return str(Path(binary).absolute())
 
 
-def append_profiles(command, args):
-    if args.machine:
-        profiles = (args.machine, args.process, args.filament)
-        # Bambu uses semicolons as list delimiters, even inside one argument.
-        paths = [str(path.expanduser().resolve(strict=True)) for path in profiles]
-        if any(";" in path for path in paths):
-            raise ValueError("Profile paths cannot contain semicolons.")
-        command.extend(["--load-settings", ";".join(paths[:2]), "--load-filaments", paths[2]])
+def load_bundled_preset(folder, name, chain=()):
+    if name in chain:
+        raise ValueError(f"Circular Bambu Studio preset inheritance: {' -> '.join((*chain, name))}")
+    path = folder / f"{name}.json"
+    profile = json.loads(path.read_text(encoding="utf-8-sig"))
+    inherited = profile.pop("inherits", "")
+    includes = profile.pop("include", [])
+    parents = ([inherited] if inherited else []) + includes
+    merged = {}
+    for parent in parents:
+        merged.update(load_bundled_preset(folder, parent, (*chain, name)))
+    merged.update(profile)
+    return merged
+
+
+def starter_profiles(studio, work):
+    executable = Path(studio).resolve()
+    # The app bundle and extracted Linux distributions have different layouts.
+    candidates = (
+        executable.parent.parent / "Resources" / "profiles" / "BBL",
+        executable.parent.parent / "resources" / "profiles" / "BBL",
+        executable.parent / "resources" / "profiles" / "BBL",
+    )
+    for source in candidates:
+        if (source / "machine" / f"{STARTER_MACHINE}.json").is_file():
+            break
+    else:
+        # Give stand-alone CLI installations a chance to use their own defaults.
+        return ()
+
+    machine = load_bundled_preset(source / "machine", STARTER_MACHINE)
+    process = load_bundled_preset(source / "process", machine["default_print_profile"])
+    (filament_name, *_) = machine["default_filament_profile"]
+    filament = load_bundled_preset(source / "filament", filament_name)
+    paths = []
+    for kind, preset in (("machine", machine), ("process", process), ("filament", filament)):
+        path = work / f"{kind}.json"
+        path.write_text(json.dumps(preset, ensure_ascii=False), encoding="utf-8")
+        paths.append(path)
+    return paths
+
+
+def profile_arguments(studio, args, work):
+    profiles = (args.machine, args.process, args.filament) if args.machine else starter_profiles(
+        studio, work
+    )
+    if not profiles:
+        return []
+    # Bambu uses semicolons as list delimiters, even inside one argument.
+    paths = [str(path.expanduser().resolve(strict=True)) for path in profiles]
+    if any(";" in path for path in paths):
+        raise ValueError("Profile paths cannot contain semicolons.")
+    return ["--load-settings", ";".join(paths[:2]), "--load-filaments", paths[2]]
 
 
 def make_assembly(models):
@@ -88,11 +134,12 @@ def export_projects(models, output, studio, args):
             if os.path.lexists(path):
                 raise FileExistsError(f"{path} already exists. Use --force to replace it.")
 
-    command = [studio, "--orient", "0"]
-    append_profiles(command, args)
-
-    with tempfile.TemporaryDirectory(prefix=".bambu-plates-", dir=output.parent) as directory:
+    with tempfile.TemporaryDirectory(prefix=".bambu-plates-", dir=output.parent) as directory, \
+            tempfile.TemporaryDirectory(prefix="bambu-presets-") as presets_directory:
         work = Path(directory)
+        command = [studio, "--orient", "0"] + profile_arguments(
+            studio, args, Path(presets_directory)
+        )
         for batch, destination in zip(batches, destinations):
             assembly = work / "plates.json"
             assembly.write_text(
@@ -133,9 +180,9 @@ def main():
         help="output .3mf path (default: plates.3mf in the STL directory)",
     )
     parser.add_argument("--studio", help="path to the Bambu Studio executable")
-    parser.add_argument("--machine", type=Path, help="full machine preset JSON")
-    parser.add_argument("--process", type=Path, help="full process preset JSON")
-    parser.add_argument("--filament", type=Path, help="full filament preset JSON")
+    parser.add_argument("--machine", type=Path, help="optional full machine preset JSON")
+    parser.add_argument("--process", type=Path, help="optional full process preset JSON")
+    parser.add_argument("--filament", type=Path, help="optional full filament preset JSON")
     parser.add_argument("--force", action="store_true", help="replace existing output files")
     args = parser.parse_args()
 
@@ -161,12 +208,6 @@ def main():
         export_projects(models, output, find_studio(args.studio), args)
     except subprocess.CalledProcessError as error:
         print(f"Error: Bambu Studio exited with status {error.returncode}.", file=sys.stderr)
-        if not args.machine:
-            print(
-                "If Studio requires printer settings or uses the wrong bed size, supply "
-                "full preset JSONs with --machine, --process and --filament.",
-                file=sys.stderr,
-            )
         return 1
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, ET.ParseError) as error:
         print(f"Error: {error}", file=sys.stderr)
